@@ -63,18 +63,19 @@ class PaymentNotificationListener : NotificationListenerService() {
                 )
                 if (id <= 0L) return@runCatching
 
-                postReviewNotification(id, parsed, prefs.currency)
+                postReviewNotification(id, parsed, prefs.currency, prefs.userName)
             }
         }
     }
 
-    private fun postReviewNotification(txId: Long, parsed: ParsedPayment, currency: String) {
+    private fun postReviewNotification(txId: Long, parsed: ParsedPayment, currency: String, userName: String) {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val prefix = when (parsed.kind) {
             TxKind.REFUND -> "+"
             TxKind.SELF_TRANSFER -> "(Excluded) "
             else -> "-"
         }
+        val who = userName.trim().let { if (it.isNotEmpty()) "$it · " else "" }
         val subtitle = "${parsed.source} → ${parsed.sector}. Tap below to fix sector."
 
         fun sectorAction(sector: String, reqCode: Int): NotificationCompat.Action {
@@ -94,7 +95,7 @@ class PaymentNotificationListener : NotificationListenerService() {
 
         val notif = NotificationCompat.Builder(this, LumeApp.CHANNEL_REVIEWS)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("${parsed.merchant} · $prefix$currency${"%.0f".format(parsed.amount)}")
+            .setContentTitle("$who${parsed.merchant} · $prefix$currency${"%.0f".format(parsed.amount)}")
             .setContentText(subtitle)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setAutoCancel(true)

@@ -36,6 +36,7 @@ import com.lume.tracker.data.SleepLogEntity
 import com.lume.tracker.data.TaskEntity
 import com.lume.tracker.data.TransactionEntity
 import com.lume.tracker.data.TxKind
+import com.lume.tracker.tracking.AppAlerts
 import com.lume.tracker.tracking.AppUsageInfo
 import com.lume.tracker.tracking.PaymentNotificationListener
 import com.lume.tracker.tracking.UsageTracker
@@ -109,7 +110,7 @@ fun TodayScreen(
     ) {
         item {
             LumeScreenHeader(
-                eyebrow = "Good morning",
+                eyebrow = AppAlerts.greeting(settings.userName),
                 title = "Lume",
                 onOpenSettings = onOpenSettings,
                 trailing = {

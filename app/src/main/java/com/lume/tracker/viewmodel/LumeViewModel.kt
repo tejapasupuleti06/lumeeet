@@ -15,6 +15,7 @@ import com.lume.tracker.data.SleepLogEntity
 import com.lume.tracker.data.TaskEntity
 import com.lume.tracker.data.TransactionEntity
 import com.lume.tracker.data.TxKind
+import com.lume.tracker.tracking.AppAlerts
 import com.lume.tracker.tracking.AppUsageInfo
 import com.lume.tracker.tracking.PaymentNotificationListener
 import com.lume.tracker.tracking.PaymentParser
@@ -88,6 +89,7 @@ class LumeViewModel(application: Application) : AndroidViewModel(application) {
             runCatching {
                 val s = prefs.current()
                 if (s.appLockEnabled) _isLocked.value = true
+                AppAlerts.scheduleDailyDigest(context, s.appAlertsEnabled)
             }
             refreshSystemState()
         }
@@ -106,7 +108,12 @@ class LumeViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 val limitsMap = dao.getAllAppLimits().associate { it.packageName to it.limitMinutes }
-                _appUsage.value = UsageTracker.queryAppUsage(context, daysBack, limitsMap)
+                val list = UsageTracker.queryAppUsage(context, daysBack, limitsMap)
+                _appUsage.value = list
+                if (daysBack == 1) {
+                    val s = prefs.current()
+                    AppAlerts.checkAndNotifyAppLimits(context, list, s.userName, s.appAlertsEnabled)
+                }
             }
         }
     }
@@ -128,6 +135,19 @@ class LumeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // Settings updates
+    fun setUserName(v: String) = viewModelScope.launch {
+        prefs.setUserName(v)
+        showToast("Saved", "Hello, ${v.trim().ifEmpty { "there" }}!")
+    }
+    fun setAppAlertsEnabled(v: Boolean) = viewModelScope.launch {
+        prefs.setAppAlertsEnabled(v)
+        AppAlerts.scheduleDailyDigest(context, v)
+    }
+    fun sendTestAppAlert() = viewModelScope.launch {
+        val s = prefs.current()
+        AppAlerts.sendTestNotification(context, s.userName, _appUsage.value.firstOrNull())
+        showToast("Notification sent", "Check your notification shade")
+    }
     fun setDarkGlass(v: Boolean) = viewModelScope.launch { prefs.setDarkGlass(v) }
     fun setGlassBlur(v: Float) = viewModelScope.launch { prefs.setGlassBlur(v) }
     fun setGlassAlpha(v: Float) = viewModelScope.launch { prefs.setGlassAlpha(v) }

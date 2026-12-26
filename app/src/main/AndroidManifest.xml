@@ -59,6 +59,11 @@
             android:name=".tracking.ReviewActionReceiver"
             android:exported="false" />
 
+        <!-- Daily personalized evening summary notification -->
+        <receiver
+            android:name=".tracking.DailyDigestReceiver"
+            android:exported="false" />
+
         <!-- Secure local file sharing for CSV export & JSON backup -->
         <provider
             android:name="androidx.core.content.FileProvider"

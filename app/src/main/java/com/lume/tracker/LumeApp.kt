@@ -51,18 +51,27 @@ class LumeApp : Application() {
 
     private fun createNotificationChannel() {
         val nm = getSystemService(NotificationManager::class.java) ?: return
-        val channel = NotificationChannel(
+        val reviews = NotificationChannel(
             CHANNEL_REVIEWS,
             "Auto-Logged Payments",
             NotificationManager.IMPORTANCE_LOW
         ).apply {
             description = "Silent 1-tap review notification after capturing a payment"
         }
-        nm.createNotificationChannel(channel)
+        val alerts = NotificationChannel(
+            CHANNEL_APP_ALERTS,
+            "App Usage & Daily Greetings",
+            NotificationManager.IMPORTANCE_DEFAULT
+        ).apply {
+            description = "Personalized app limit nudges and evening wrap-up summaries"
+        }
+        nm.createNotificationChannel(reviews)
+        nm.createNotificationChannel(alerts)
     }
 
     companion object {
         const val CHANNEL_REVIEWS = "lume_payment_reviews"
+        const val CHANNEL_APP_ALERTS = "lume_app_alerts"
         const val CRASH_PREFS = "lume_crash_prefs"
         const val KEY_LAST_CRASH = "last_crash"
         const val KEY_LAUNCHING_CRASH_SCREEN = "launching_crash_screen"

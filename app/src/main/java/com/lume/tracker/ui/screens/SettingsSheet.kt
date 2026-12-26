@@ -16,6 +16,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
@@ -23,6 +25,10 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,6 +53,9 @@ fun SettingsSheet(
     hasNotifPerm: Boolean,
     ruleCount: Int,
     onDismiss: () -> Unit,
+    onSaveName: (String) -> Unit,
+    onToggleAppAlerts: (Boolean) -> Unit,
+    onSendTestAlert: () -> Unit,
     onToggleDark: (Boolean) -> Unit,
     onChangeAlpha: (Float) -> Unit,
     onChangeCurrency: (String) -> Unit,
@@ -62,6 +71,7 @@ fun SettingsSheet(
     val g = LocalGlass.current
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var nameDraft by remember(settings.userName) { mutableStateOf(settings.userName) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -76,6 +86,46 @@ fun SettingsSheet(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text("Settings & Privacy", fontSize = 19.sp, fontWeight = FontWeight.SemiBold, color = g.text)
+
+            // Personalized Greeting & Name
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("PROFILE & GREETING", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = g.muted)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = nameDraft,
+                        onValueChange = { nameDraft = it },
+                        placeholder = { Text("Enter your name (e.g. Teja)", color = g.subtle, fontSize = 13.sp) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = g.text,
+                            unfocusedTextColor = g.text,
+                            focusedBorderColor = g.accent,
+                            unfocusedBorderColor = g.divider
+                        )
+                    )
+                    Button(
+                        onClick = { onSaveName(nameDraft) },
+                        colors = ButtonDefaults.buttonColors(containerColor = LumePalette.MyrtleGreen)
+                    ) {
+                        Text("Save", color = Color.White, fontSize = 12.sp)
+                    }
+                }
+                ToggleRow("App-based notifications & evening wrap-up", settings.appAlertsEnabled, onToggleAppAlerts)
+                Button(
+                    onClick = onSendTestAlert,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = LumePalette.Wintergreen)
+                ) {
+                    Text("Send Test Greeting Notification", color = LumePalette.DarkJungleGreen, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                }
+            }
+
+            HorizontalDivider(color = g.divider)
 
             // Permissions
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

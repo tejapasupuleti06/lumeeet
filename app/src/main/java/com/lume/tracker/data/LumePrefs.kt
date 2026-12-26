@@ -13,6 +13,8 @@ import kotlinx.coroutines.flow.map
 private val Context.lumeDataStore by preferencesDataStore(name = "lume_prefs")
 
 data class LumeSettings(
+    val userName: String = "",
+    val appAlertsEnabled: Boolean = true,
     val darkGlass: Boolean = true,
     val glassBlurDp: Float = 20f,
     val glassAlpha: Float = 0.62f,
@@ -25,6 +27,8 @@ data class LumeSettings(
 
 class LumePrefs(private val context: Context) {
     private object Keys {
+        val USER_NAME = stringPreferencesKey("user_name")
+        val APP_ALERTS = booleanPreferencesKey("app_alerts")
         val DARK_GLASS = booleanPreferencesKey("dark_glass")
         val GLASS_BLUR = floatPreferencesKey("glass_blur")
         val GLASS_ALPHA = floatPreferencesKey("glass_alpha")
@@ -37,6 +41,8 @@ class LumePrefs(private val context: Context) {
 
     val settings: Flow<LumeSettings> = context.lumeDataStore.data.map { p ->
         LumeSettings(
+            userName = p[Keys.USER_NAME] ?: "",
+            appAlertsEnabled = p[Keys.APP_ALERTS] ?: true,
             darkGlass = p[Keys.DARK_GLASS] ?: true,
             glassBlurDp = p[Keys.GLASS_BLUR] ?: 20f,
             glassAlpha = p[Keys.GLASS_ALPHA] ?: 0.62f,
@@ -49,6 +55,9 @@ class LumePrefs(private val context: Context) {
     }
 
     suspend fun current(): LumeSettings = settings.first()
+
+    suspend fun setUserName(v: String) = context.lumeDataStore.edit { it[Keys.USER_NAME] = v.trim() }
+    suspend fun setAppAlertsEnabled(v: Boolean) = context.lumeDataStore.edit { it[Keys.APP_ALERTS] = v }
 
     suspend fun setDarkGlass(v: Boolean) = context.lumeDataStore.edit { it[Keys.DARK_GLASS] = v }
     suspend fun setGlassBlur(v: Float) = context.lumeDataStore.edit { it[Keys.GLASS_BLUR] = v }
