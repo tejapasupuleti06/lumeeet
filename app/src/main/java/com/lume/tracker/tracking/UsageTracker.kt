@@ -1,13 +1,14 @@
 package com.lume.tracker.tracking
 
 import android.app.AppOpsManager
+import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
-import android.content.pm.PackageManager
 import android.graphics.drawable.Drawable
 import android.os.Build
+import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
 import java.util.Calendar
@@ -50,6 +51,17 @@ object UsageTracker {
         }
     }
 
+    /**
+     * Exact foreground screen-time calculation matching Google Digital Wellbeing.
+     *
+     * Why NOT queryAndAggregateUsageStats?
+     * Android's pre-aggregated daily buckets overlap yesterday's UTC/rolling 24h window,
+     * which inflates today's totals with hours from yesterday.
+     *
+     * Instead, we walk raw UsageEvents from (startMs - lookback) -> endMs, track exact
+     * RESUMED -> PAUSED/STOPPED foreground sessions, pause on SCREEN_NON_INTERACTIVE /
+     * KEYGUARD_SHOWN, and clamp every interval strictly inside [startMs, endMs].
+     */
     fun queryAppUsage(
         context: Context,
         daysBack: Int,
@@ -63,26 +75,120 @@ object UsageTracker {
 
         val cal = Calendar.getInstance()
         val endMs = cal.timeInMillis
-        if (daysBack <= 1) {
-            cal.set(Calendar.HOUR_OF_DAY, 0)
-            cal.set(Calendar.MINUTE, 0)
-            cal.set(Calendar.SECOND, 0)
-            cal.set(Calendar.MILLISECOND, 0)
-        } else {
-            cal.add(Calendar.DAY_OF_YEAR, -daysBack)
+        cal.set(Calendar.HOUR_OF_DAY, 0)
+        cal.set(Calendar.MINUTE, 0)
+        cal.set(Calendar.SECOND, 0)
+        cal.set(Calendar.MILLISECOND, 0)
+        if (daysBack > 1) {
+            cal.add(Calendar.DAY_OF_YEAR, -(daysBack - 1))
         }
         val startMs = cal.timeInMillis
 
-        val interval = if (daysBack <= 1) UsageStatsManager.INTERVAL_DAILY else UsageStatsManager.INTERVAL_WEEKLY
-        val stats = runCatching { usm.queryAndAggregateUsageStats(startMs, endMs) }
-            .getOrNull()
-            .orEmpty()
-            .ifEmpty {
-                runCatching { usm.queryUsageStats(interval, startMs, endMs) }
-                    .getOrNull()
-                    .orEmpty()
-                    .associateBy { it.packageName }
+        // Look back 4 hours to catch an app opened just before midnight, then clamp to startMs
+        val queryStartMs = (startMs - 4L * 60L * 60L * 1000L).coerceAtLeast(0L)
+        val events = runCatching { usm.queryEvents(queryStartMs, endMs) }.getOrNull()
+            ?: return@runCatching emptyList()
+
+        val totalMsByPkg = HashMap<String, Long>()
+        // Track currently resumed package and timestamp of session start
+        var activePkg: String? = null
+        var activeStartMs = 0L
+
+        // Track multi-activity transitions inside the same app cleanly
+        val resumedEvents = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            setOf(UsageEvents.Event.ACTIVITY_RESUMED)
+        } else {
+            @Suppress("DEPRECATION")
+            setOf(UsageEvents.Event.MOVE_TO_FOREGROUND)
+        }
+        val pausedEvents = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            setOf(UsageEvents.Event.ACTIVITY_PAUSED, UsageEvents.Event.ACTIVITY_STOPPED)
+        } else {
+            @Suppress("DEPRECATION")
+            setOf(UsageEvents.Event.MOVE_TO_BACKGROUND)
+        }
+
+        // System-wide events that end screen-on foreground usage (matches Digital Wellbeing)
+        val stopEvents = buildSet {
+            add(UsageEvents.Event.SCREEN_NON_INTERACTIVE)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                add(UsageEvents.Event.KEYGUARD_SHOWN)
             }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                add(UsageEvents.Event.DEVICE_SHUTDOWN)
+            }
+        }
+
+        // Per-class resumed state helps avoid double-counting or prematurely closing when navigating inside an app
+        var activeClass: String? = null
+
+        fun addClampedSession(pkg: String, fromMs: Long, toMs: Long) {
+            val clampedStart = maxOf(fromMs, startMs)
+            val clampedEnd = minOf(toMs, endMs)
+            if (clampedEnd > clampedStart) {
+                val delta = clampedEnd - clampedStart
+                // Guard against corrupt giant single sessions (> 12h without pause event)
+                val safeDelta = delta.coerceAtMost(12L * 60L * 60L * 1000L)
+                totalMsByPkg[pkg] = (totalMsByPkg[pkg] ?: 0L) + safeDelta
+            }
+        }
+
+        val event = UsageEvents.Event()
+        while (events.hasNextEvent()) {
+            events.getNextEvent(event)
+            val ts = event.timeStamp
+            val pkg = event.packageName
+            val cls = event.className
+            val type = event.eventType
+
+            when {
+                type in resumedEvents && !pkg.isNullOrBlank() -> {
+                    if (activePkg != null && activePkg != pkg) {
+                        addClampedSession(activePkg!!, activeStartMs, ts)
+                        activePkg = pkg
+                        activeClass = cls
+                        activeStartMs = ts
+                    } else if (activePkg == null) {
+                        activePkg = pkg
+                        activeClass = cls
+                        activeStartMs = ts
+                    } else {
+                        // Same package, transitioned to a new activity inside the app
+                        activeClass = cls
+                    }
+                }
+
+                type in pausedEvents && !pkg.isNullOrBlank() -> {
+                    if (activePkg == pkg && (activeClass == null || cls == null || activeClass == cls)) {
+                        addClampedSession(pkg, activeStartMs, ts)
+                        activePkg = null
+                        activeClass = null
+                        activeStartMs = 0L
+                    }
+                }
+
+                type in stopEvents -> {
+                    if (activePkg != null) {
+                        addClampedSession(activePkg!!, activeStartMs, ts)
+                        activePkg = null
+                        activeClass = null
+                        activeStartMs = 0L
+                    }
+                }
+            }
+        }
+
+        // If an app is still in foreground right now and screen is interactive, close session at endMs
+        val pmPower = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        if (activePkg != null && (pmPower?.isInteractive != false)) {
+            addClampedSession(activePkg!!, activeStartMs, endMs)
+        }
+
+        // Exclude default launcher (Digital Wellbeing doesn't count home screen as an app)
+        val launcherPkgs = runCatching {
+            val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            pm.queryIntentActivities(homeIntent, 0).mapNotNull { it.activityInfo?.packageName }.toSet()
+        }.getOrDefault(emptySet())
 
         val defaultLimits = mapOf(
             "com.instagram.android" to 60,
@@ -91,16 +197,20 @@ object UsageTracker {
             "com.android.chrome" to 60
         )
 
-        stats.values
-            .filter { it.packageName != context.packageName && it.totalTimeInForeground >= 60_000L }
-            .mapNotNull { stat ->
-                val pkg = stat.packageName ?: return@mapNotNull null
+        totalMsByPkg.entries
+            .filter { (pkg, ms) ->
+                pkg != context.packageName &&
+                    pkg !in launcherPkgs &&
+                    pkg != "com.android.systemui" &&
+                    ms >= 60_000L
+            }
+            .mapNotNull { (pkg, ms) ->
                 val appInfo = runCatching { pm.getApplicationInfo(pkg, 0) }.getOrNull() ?: return@mapNotNull null
                 if (runCatching { pm.getLaunchIntentForPackage(pkg) }.getOrNull() == null) return@mapNotNull null
 
                 val label = runCatching { pm.getApplicationLabel(appInfo).toString() }.getOrDefault(pkg)
                 val icon = runCatching { pm.getApplicationIcon(pkg) }.getOrNull()
-                val mins = (stat.totalTimeInForeground / 60_000L).toInt()
+                val mins = (ms / 60_000L).toInt()
                 val cat = classifyCategory(pkg, appInfo)
                 val baseLimit = limits[pkg] ?: defaultLimits[pkg] ?: 120
                 val scaledLimit = if (daysBack <= 1) baseLimit else baseLimit * daysBack
